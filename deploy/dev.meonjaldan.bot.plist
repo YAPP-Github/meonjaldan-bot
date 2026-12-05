@@ -3,6 +3,7 @@
 <!--
   맥 미니에서 서버를 항상 켜 두는 launchd 설정.
   __REPO__ 를 저장소 절대 경로로 바꾼 뒤 ~/Library/LaunchAgents/ 에 복사한다.
+  실행하는 코드는 __REPO__/current (deploy/deploy.sh가 만든 릴리스 폴더)다.
   자세한 순서는 README의 "맥 미니에 배포" 참고.
 -->
 <plist version="1.0">
@@ -12,10 +13,15 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/zsh</string>
-    <string>__REPO__/deploy/run.sh</string>
+    <string>__REPO__/current/deploy/run.sh</string>
   </array>
   <key>WorkingDirectory</key>
   <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MEONJALDAN_HOME</key>
+    <string>__REPO__</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

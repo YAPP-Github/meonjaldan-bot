@@ -15,6 +15,21 @@ const EnvSchema = z.object({
   HOST: z.string().default('127.0.0.1'),
   RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(60),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  // /deploy 기록을 남길 채널 ID. 비우면 Slack 배포 기능이 꺼진다.
+  DEPLOY_CHANNEL: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z
+      .string()
+      .regex(/^[CG][A-Z0-9]{6,}$/, 'DEPLOY_CHANNEL은 C로 시작하는 채널 ID여야 합니다')
+      .optional(),
+  ),
+  // 맥 미니 설치 경로(.env, releases/, current 가 있는 곳). launchd가 넣어 준다.
+  MEONJALDAN_HOME: z.string().optional(),
+  // 배포할 코드가 있는 GitHub 저장소 (공개 저장소라 CI 조회에 토큰이 필요 없다)
+  GITHUB_REPO: z
+    .string()
+    .regex(/^[\w.-]+\/[\w.-]+$/, 'GITHUB_REPO는 owner/repo 형식이어야 합니다')
+    .default('YAPP-Github/meonjaldan-bot'),
 });
 
 export interface Config {
@@ -26,6 +41,9 @@ export interface Config {
   host: string;
   rateLimitPerMin: number;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
+  deployChannel?: string;
+  appHome: string;
+  githubRepo: string;
 }
 
 const CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
@@ -80,5 +98,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: e.HOST,
     rateLimitPerMin: e.RATE_LIMIT_PER_MIN,
     logLevel: e.LOG_LEVEL,
+    deployChannel: e.DEPLOY_CHANNEL,
+    appHome: e.MEONJALDAN_HOME ?? process.cwd(),
+    githubRepo: e.GITHUB_REPO,
   };
 }

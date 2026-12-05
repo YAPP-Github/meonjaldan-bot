@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Slack /deploy 버튼을 누르면 봇이 깨우는 배포 작업. 평소에는 꺼져 있다(RunAtLoad·KeepAlive 없음).
+  봇과 다른 launchd 작업이라, 봇을 재시작해도 배포가 끊기지 않는다.
+  __REPO__ 를 저장소 절대 경로로 바꾼 뒤 ~/Library/LaunchAgents/ 에 복사한다.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.meonjaldan.deploy</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>__REPO__/deploy/deploy.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MEONJALDAN_HOME</key>
+    <string>__REPO__</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__REPO__/logs/deploy.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/logs/deploy.log</string>
+</dict>
+</plist>

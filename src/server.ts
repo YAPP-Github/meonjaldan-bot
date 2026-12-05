@@ -2,6 +2,7 @@ import express from 'express';
 import { App, ExpressReceiver, LogLevel } from '@slack/bolt';
 import type { Config } from './config';
 import { registerFeatures } from './features';
+import { readRevision } from './version';
 import { type Poster, slackPoster } from './relay/poster';
 import { relayRouter } from './relay/router';
 
@@ -41,10 +42,12 @@ export function buildServer(config: Config, opts: { poster?: Poster } = {}): Bui
     logLevel: LOG_LEVELS[config.logLevel],
   });
 
-  registerFeatures(app);
+  const version = readRevision();
+  registerFeatures(app, config, version);
 
+  // version: 지금 돌고 있는 커밋. 배포 스크립트가 새 버전이 떴는지 이 값으로 확인한다.
   http.get('/healthz', (_req, res) => {
-    res.json({ ok: true });
+    res.json(version ? { ok: true, version } : { ok: true });
   });
 
   http.use(

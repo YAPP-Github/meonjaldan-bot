@@ -5,9 +5,9 @@
 #
 # 하는 일
 #   1. 코드 받기(처음) 또는 최신으로 받기(이미 있으면)
-#   2. npm ci && npm run build
+#   2. releases/<커밋> 폴더에 빌드하고 current로 연결 (deploy/deploy.sh --bootstrap)
 #   3. .env가 없으면 Slack 값을 물어 만들고, 중계 API 키를 새로 만든다
-#   4. launchd에 등록해 항상 켜 두기 (이미 있으면 재시작)
+#   4. launchd에 등록해 항상 켜 두기 (이미 있으면 재시작) + Slack /deploy용 배포 작업 등록
 #   5. Cloudflare Tunnel에 주소 연결 (확인 후에만, 설정 파일은 백업)
 #
 # 다시 실행해도 안전하다. 기존 .env는 건드리지 않는다.
@@ -17,7 +17,7 @@ set -eu -o pipefail
 REPO_URL="${MEONJALDAN_REPO_URL:-https://github.com/YAPP-Github/meonjaldan-bot.git}"
 REPO_DIR="${MEONJALDAN_DIR:-$HOME/meonjaldan-bot}"
 LABEL="dev.meonjaldan.bot"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DEPLOY_LABEL="dev.meonjaldan.deploy"
 DEFAULT_HOSTNAME="meonjaldan-bot.kkardy.dev"
 DEFAULT_CHANNELS="reference=C0CPES782CE"
 DEFAULT_PORT=4736
@@ -90,11 +90,10 @@ fi
 cd "$REPO_DIR"
 
 # ---------------------------------------------------------------- 2. 빌드
-say "의존성 설치와 빌드 중"
-npm ci --no-audit --no-fund
-npm run build
+say "빌드 중 (releases/$(git rev-parse --short HEAD))"
 mkdir -p logs
-chmod +x deploy/run.sh
+chmod +x deploy/run.sh deploy/deploy.sh
+MEONJALDAN_HOME="$REPO_DIR" zsh deploy/deploy.sh --bootstrap || die "빌드에 실패했습니다. $REPO_DIR/logs/deploy.log 를 확인하세요."
 ok "빌드 완료"
 
 # ---------------------------------------------------------------- 3. .env
@@ -135,9 +134,12 @@ fi
 # ---------------------------------------------------------------- 4. launchd
 say "launchd 등록"
 mkdir -p "$HOME/Library/LaunchAgents"
-sed "s#__REPO__#$REPO_DIR#g" deploy/dev.meonjaldan.bot.plist > "$PLIST"
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+for L in "$LABEL" "$DEPLOY_LABEL"; do
+  P="$HOME/Library/LaunchAgents/$L.plist"
+  sed "s#__REPO__#$REPO_DIR#g" "deploy/$L.plist" > "$P"
+  launchctl bootout "gui/$(id -u)/$L" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$P"
+done
 launchctl enable "gui/$(id -u)/$LABEL"
 
 say "서버 시작 확인 중"

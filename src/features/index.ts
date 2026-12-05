@@ -1,4 +1,6 @@
 import type { App } from '@slack/bolt';
+import type { Config } from '../config';
+import { registerDeploy } from './deploy';
 import { registerPing } from './ping';
 
 /**
@@ -6,6 +8,7 @@ import { registerPing } from './ping';
  * 새 기능은 features/ 아래 파일 하나로 만들고 이 목록에 한 줄 추가한다.
  * Slack 앱 설정(manifest.json)에도 해당 명령·이벤트를 추가해야 실제로 들어온다.
  */
-export function registerFeatures(app: App): void {
+export function registerFeatures(app: App, config: Config, version?: string): void {
   registerPing(app);
+  registerDeploy(app, config, version);
 }

@@ -10,6 +10,7 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 | 중계 API `POST /api/v1/messages` | 외부(예약 작업 등)에서 내용을 보내면 허용된 채널에 봇으로 올립니다. 아이디어 뱅크 트렌드·다이제스트가 이 방식으로 들어옵니다. |
 | 보내는 이름·아이콘 바꾸기 | 요청마다 `persona`로 "아이디어 뱅크 💡"처럼 다른 이름으로 올릴 수 있습니다. |
 | 멘션 핑 (예시) | 봇을 멘션하고 `ping`이라고 쓰면 답합니다. Slack 이벤트를 켜야 동작합니다. |
+| Slack에서 배포 `/deploy` | main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나 쓸 수 있고 기록은 #deploy에 남습니다. |
 
 ```
 예약 작업(Claude 등) ──HTTPS + API 키──▶ Cloudflare Tunnel ──▶ 맥 미니 localhost:4736 ──▶ Slack
@@ -67,7 +68,41 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 
 ### `GET /healthz`
 
-서버가 살아 있는지 확인합니다 (인증 없음).
+서버가 살아 있는지 확인합니다 (인증 없음). 맥 미니 릴리스로 돌 때는 `version`(커밋 SHA)도 함께 줍니다.
+
+## Slack에서 배포하기 (`/deploy`)
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/deploy` | 지금 버전과 main 최신 커밋, 새로 들어갈 커밋 목록, CI 결과를 본인에게만 보여 줍니다. CI가 통과했으면 **[배포하기]** 버튼이 나옵니다. |
+| `/deploy status` | 지금 돌고 있는 버전, 마지막 배포 시각과 배포한 사람 |
+| `/deploy rollback` | 직전 버전으로 되돌리는 **[되돌리기]** 버튼 |
+
+버튼을 누르면:
+
+1. #deploy(`DEPLOY_CHANNEL`)에 "누가 어떤 커밋을 배포하는지" 글이 올라갑니다.
+2. 맥 미니의 배포 작업(launchd `dev.meonjaldan.deploy` → `deploy/deploy.sh`)이 깨어납니다.
+   봇과 다른 작업이라 봇을 재시작해도 배포가 끊기지 않습니다.
+3. main에 있는 커밋인지, GitHub Actions CI가 통과했는지 다시 확인합니다.
+4. `releases/<커밋>/`에 따로 빌드합니다. 지금 돌고 있는 폴더는 건드리지 않습니다.
+5. `current` 링크를 새 폴더로 바꾸고 봇을 재시작한 뒤, `/healthz`가 새 커밋을 돌려주는지 30초 동안 확인합니다.
+6. 결과를 스레드에 답니다. 새 버전이 뜨지 않으면 **직전 버전으로 자동으로 되돌립니다.**
+
+- 배포되는 코드는 항상 GitHub `main`입니다. 그래서 main 브랜치 보호(PR 리뷰, CI 필수)를 켜 두는 것을 권합니다.
+- 한 번에 하나만 진행됩니다. 진행 중에 누르면 "진행 중"이라고 답합니다.
+- 로그: `logs/deploy.log`
+
+맥 미니 폴더 구조:
+
+```
+~/meonjaldan-bot/
+  .env                      비밀값 (릴리스마다 링크로 연결)
+  releases/<커밋>/           커밋마다 빌드한 폴더 (최근 5개 보관)
+  current  → releases/...   launchd가 실행하는 버전
+  previous → releases/...   /deploy rollback 대상
+  .deploy/                  요청·잠금·배포 기록(history)
+  logs/                     out.log, err.log, deploy.log
+```
 
 ## 처음 설정
 
@@ -75,6 +110,7 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 
 1. https://api.slack.com/apps → **Create New App** → **Paste a manifest** → 먼잘단 워크스페이스 선택
 2. 이 저장소의 `manifest.json` 내용을 붙여 넣고 만들기 → **Install to Workspace**
+   (`/deploy` 슬래시 명령, 버튼(Interactivity), `commands` 권한이 함께 설정됩니다)
 3. 값 두 개를 챙깁니다 (어디에도 커밋하지 않기)
    - **OAuth & Permissions** → Bot User OAuth Token (`xoxb-`) → `SLACK_BOT_TOKEN`
    - **Basic Information** → Signing Secret → `SLACK_SIGNING_SECRET`
@@ -108,17 +144,18 @@ curl -fsSL https://raw.githubusercontent.com/YAPP-Github/meonjaldan-bot/main/dep
 ### 직접 설치
 
 ```bash
-# 1) 코드 받기와 빌드
+# 1) 코드 받기와 빌드 (releases/<커밋>에 빌드하고 current로 연결)
 git clone https://github.com/<조직>/meonjaldan-bot.git ~/meonjaldan-bot
 cd ~/meonjaldan-bot
-npm ci && npm run build
 cp .env.example .env && chmod 600 .env   # 값 채우기
 mkdir -p logs
+zsh deploy/deploy.sh --bootstrap
 
-# 2) 항상 켜 두기 (launchd)
-sed "s#__REPO__#$HOME/meonjaldan-bot#g" deploy/dev.meonjaldan.bot.plist \
-  > ~/Library/LaunchAgents/dev.meonjaldan.bot.plist
-launchctl load -w ~/Library/LaunchAgents/dev.meonjaldan.bot.plist
+# 2) 항상 켜 두기 (launchd) + Slack /deploy용 배포 작업
+for L in dev.meonjaldan.bot dev.meonjaldan.deploy; do
+  sed "s#__REPO__#$HOME/meonjaldan-bot#g" deploy/$L.plist > ~/Library/LaunchAgents/$L.plist
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$L.plist
+done
 curl http://127.0.0.1:4736/healthz
 
 # 3) 외부 주소 연결 (이미 쓰는 Cloudflare Tunnel에 호스트 추가)
@@ -130,14 +167,9 @@ cloudflared tunnel route dns <터널 이름> meonjaldan-bot.kkardy.dev
 curl https://meonjaldan-bot.kkardy.dev/healthz
 ```
 
-업데이트:
+업데이트: 평소에는 Slack에서 `/deploy`를 씁니다. Slack이 안 될 때는 맥 미니에서 설치 명령을 다시 실행하면 됩니다(현재 checkout을 릴리스로 빌드해 전환).
 
-```bash
-cd ~/meonjaldan-bot && git pull && npm ci && npm run build
-launchctl kickstart -k gui/$(id -u)/dev.meonjaldan.bot
-```
-
-로그: `logs/out.log`, `logs/err.log`
+로그: `logs/out.log`, `logs/err.log`, `logs/deploy.log`
 
 ## 보안
 
