@@ -20,6 +20,7 @@ LABEL="dev.meonjaldan.bot"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DEFAULT_HOSTNAME="meonjaldan-bot.kkardy.dev"
 DEFAULT_CHANNELS="reference=C0CPES782CE"
+DEFAULT_PORT=4736
 
 say()  { print -P "%F{cyan}▶%f $*"; }
 ok()   { print -P "%F{green}✓%f $*"; }
@@ -32,6 +33,30 @@ ask() { # ask <변수> <질문> [기본값]
   if [ -n "$__def" ]; then print -n "$__q [$__def]: " > /dev/tty; else print -n "$__q: " > /dev/tty; fi
   read -r __ans < /dev/tty || true
   typeset -g "$__var=${__ans:-$__def}"
+}
+# 채널 입력 정리: "C0123ABC"처럼 채널 ID만 주면 reference= 를 붙인다.
+normalize_channels() { # normalize_channels <입력>
+  local raw=${1// /} out="" part
+  for part in ${(s:,:)raw}; do
+    [ -z "$part" ] && continue
+    [[ "$part" != *=* ]] && part="reference=$part"
+    out+="${out:+,}$part"
+  done
+  print -r -- "$out"
+}
+valid_channels() { # valid_channels <정리된 값> → 모든 항목이 별칭=C… 형식이면 0
+  local part
+  [ -n "$1" ] || return 1
+  for part in ${(s:,:)1}; do
+    [[ "$part" =~ '^#?[A-Za-z0-9_-]+=[CGD][A-Z0-9]{6,}$' ]] || return 1
+  done
+}
+# 새로 만든 중계 API 키는 서버 시작이 실패해도 잃어버리지 않게 꼭 보여 준다.
+show_new_key() {
+  [ -n "${NEW_API_KEY:-}" ] || return 0
+  print
+  print -P "%F{yellow}중계 API 키 (예약 작업에 넣을 값, 지금 한 번만 보여 줍니다):%f"
+  print "  $NEW_API_KEY"
 }
 ask_secret() { # ask_secret <변수> <질문>
   local __var=$1 __q=$2 __ans
@@ -84,7 +109,12 @@ else
   [[ "$SLACK_BOT_TOKEN" == xoxb-* ]] || die "xoxb-로 시작하는 토큰이 아닙니다."
   ask_secret SLACK_SIGNING_SECRET "SLACK_SIGNING_SECRET"
   [ -n "$SLACK_SIGNING_SECRET" ] || die "Signing Secret이 비어 있습니다."
-  ask CHANNELS "글을 올릴 채널 (별칭=채널ID, 쉼표로 구분)" "$DEFAULT_CHANNELS"
+  while true; do
+    ask CHANNELS "글을 올릴 채널 (별칭=채널ID, 쉼표로 구분. ID만 넣으면 reference=로 저장)" "$DEFAULT_CHANNELS"
+    CHANNELS=$(normalize_channels "$CHANNELS")
+    valid_channels "$CHANNELS" && break
+    warn "형식이 맞지 않습니다: \"$CHANNELS\" — 예) reference=C0CPES782CE"
+  done
   NEW_API_KEY=$(openssl rand -hex 32)
   umask 077
   cat > .env <<EOF
@@ -92,7 +122,7 @@ SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN
 SLACK_SIGNING_SECRET=$SLACK_SIGNING_SECRET
 RELAY_API_KEYS=$NEW_API_KEY
 CHANNELS=$CHANNELS
-PORT=3000
+PORT=$DEFAULT_PORT
 HOST=127.0.0.1
 RATE_LIMIT_PER_MIN=60
 LOG_LEVEL=info
@@ -112,7 +142,7 @@ launchctl enable "gui/$(id -u)/$LABEL"
 
 say "서버 시작 확인 중"
 PORT_NUM=$(grep -E '^PORT=' .env | cut -d= -f2 || true)
-PORT_NUM=${PORT_NUM:-3000}
+PORT_NUM=${PORT_NUM:-$DEFAULT_PORT}
 for i in {1..20}; do
   if curl -fsS "http://127.0.0.1:$PORT_NUM/healthz" >/dev/null 2>&1; then
     ok "서버 동작 중: http://127.0.0.1:$PORT_NUM"
@@ -122,6 +152,7 @@ for i in {1..20}; do
   if [ "$i" -eq 20 ]; then
     warn "서버가 응답하지 않습니다. 로그를 확인하세요:"
     tail -n 20 logs/err.log 2>/dev/null || true
+    show_new_key
     exit 1
   fi
 done
@@ -135,7 +166,10 @@ elif [ ! -f "$CF_CONFIG" ]; then
   warn "$CF_CONFIG 가 없어 외부 주소 연결은 건너뜁니다 (deploy/cloudflared-ingress.example.yml 참고)."
 else
   ask CF_HOSTNAME "외부에서 쓸 주소" "$DEFAULT_HOSTNAME"
-  if grep -q "hostname: *$CF_HOSTNAME" "$CF_CONFIG"; then
+  # 원격 관리형 터널(Cloudflare 대시보드·API로 ingress 관리)에 이미 붙어 있으면 config.yml을 건드리지 않는다.
+  if curl -fsS -m 5 "https://$CF_HOSTNAME/healthz" >/dev/null 2>&1; then
+    ok "$CF_HOSTNAME 은(는) 이미 연결돼 있습니다"
+  elif grep -q "hostname: *$CF_HOSTNAME" "$CF_CONFIG"; then
     ok "$CF_HOSTNAME 은(는) 이미 터널 설정에 있습니다"
   else
     ask CF_OK "$CF_CONFIG 에 $CF_HOSTNAME → 127.0.0.1:$PORT_NUM 을 추가할까요? (백업을 만든 뒤 수정) y/N" "N"
@@ -180,9 +214,5 @@ fi
 print
 ok "설치 완료"
 [ -n "$PUBLIC_URL" ] && print "  서버 주소: $PUBLIC_URL"
-if [ -n "$NEW_API_KEY" ]; then
-  print
-  print -P "%F{yellow}중계 API 키 (예약 작업에 넣을 값, 지금 한 번만 보여 줍니다):%f"
-  print "  $NEW_API_KEY"
-fi
+show_new_key
 print "  로그: $REPO_DIR/logs/   업데이트: 이 명령을 다시 실행"
