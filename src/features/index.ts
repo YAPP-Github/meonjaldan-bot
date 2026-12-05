@@ -1,0 +1,11 @@
+import type { App } from '@slack/bolt';
+import { registerPing } from './ping';
+
+/**
+ * Slack 안에서 동작하는 기능(슬래시 명령, 멘션, 버튼 등)을 여기에 모은다.
+ * 새 기능은 features/ 아래 파일 하나로 만들고 이 목록에 한 줄 추가한다.
+ * Slack 앱 설정(manifest.json)에도 해당 명령·이벤트를 추가해야 실제로 들어온다.
+ */
+export function registerFeatures(app: App): void {
+  registerPing(app);
+}

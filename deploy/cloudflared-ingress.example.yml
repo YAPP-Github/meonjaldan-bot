@@ -1,0 +1,11 @@
+# 이미 쓰고 있는 Cloudflare Tunnel 설정(~/.cloudflared/config.yml)의 ingress에
+# 아래 한 덩어리를 "맨 마지막 http_status:404 줄보다 위에" 추가한다.
+# 호스트 이름은 예시다. 원하는 서브도메인으로 바꾼 뒤
+#   cloudflared tunnel route dns <터널 이름> meonjaldan-bot.kkardy.dev
+# 로 DNS를 연결하고 cloudflared를 재시작한다.
+
+ingress:
+  - hostname: meonjaldan-bot.kkardy.dev
+    service: http://127.0.0.1:3000
+  # ... 기존 항목들 ...
+  - service: http_status:404
