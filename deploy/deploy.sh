@@ -93,7 +93,7 @@ build_release() { # build_release <sha> — releases/<sha>에 빌드 (이미 있
     git -C "$APP" archive "$sha" | tar -x -C "$tmp" &&
     print -r -- "$sha" > "$tmp/REVISION" &&
     ln -s ../../.env "$tmp/.env" &&
-    (cd "$tmp" && npm ci --no-audit --no-fund && npm run build)
+    (cd "$tmp" && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
   } >> "$BUILD_LOG" 2>&1
   local rc=$?
   cat "$BUILD_LOG" >> "$LOG"
