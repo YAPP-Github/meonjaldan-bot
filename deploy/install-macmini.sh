@@ -138,6 +138,8 @@ for L in "$LABEL" "$DEPLOY_LABEL"; do
   P="$HOME/Library/LaunchAgents/$L.plist"
   sed "s#__REPO__#$REPO_DIR#g" "deploy/$L.plist" > "$P"
   launchctl bootout "gui/$(id -u)/$L" 2>/dev/null || true
+  # bootout은 비동기라, 완전히 내려간 뒤에 다시 올려야 "Bootstrap failed: 5"가 나지 않는다.
+  for i in {1..15}; do launchctl print "gui/$(id -u)/$L" >/dev/null 2>&1 || break; sleep 1; done
   launchctl bootstrap "gui/$(id -u)" "$P"
 done
 launchctl enable "gui/$(id -u)/$LABEL"
