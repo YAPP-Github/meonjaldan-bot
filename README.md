@@ -12,7 +12,7 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 | 멘션 핑 (예시) | 봇을 멘션하고 `ping`이라고 쓰면 답합니다. Slack 이벤트를 켜야 동작합니다. |
 
 ```
-예약 작업(Claude 등) ──HTTPS + API 키──▶ Cloudflare Tunnel ──▶ 맥 미니 localhost:3000 ──▶ Slack
+예약 작업(Claude 등) ──HTTPS + API 키──▶ Cloudflare Tunnel ──▶ 맥 미니 localhost:4736 ──▶ Slack
 Slack 이벤트·명령   ──HTTPS + Slack 서명──▶      〃          ──▶      /slack/events
 ```
 
@@ -88,7 +88,7 @@ npm ci
 cp .env.example .env   # 값 채우기
 openssl rand -hex 32   # RELAY_API_KEYS에 넣을 키 만들기 (호출하는 곳마다 하나씩)
 npm run dev
-curl http://127.0.0.1:3000/healthz
+curl http://127.0.0.1:4736/healthz
 ```
 
 ## 맥 미니에 배포
@@ -119,12 +119,14 @@ mkdir -p logs
 sed "s#__REPO__#$HOME/meonjaldan-bot#g" deploy/dev.meonjaldan.bot.plist \
   > ~/Library/LaunchAgents/dev.meonjaldan.bot.plist
 launchctl load -w ~/Library/LaunchAgents/dev.meonjaldan.bot.plist
-curl http://127.0.0.1:3000/healthz
+curl http://127.0.0.1:4736/healthz
 
 # 3) 외부 주소 연결 (이미 쓰는 Cloudflare Tunnel에 호스트 추가)
 #    deploy/cloudflared-ingress.example.yml 참고
 cloudflared tunnel route dns <터널 이름> meonjaldan-bot.kkardy.dev
 # ~/.cloudflared/config.yml ingress에 호스트 추가 후 cloudflared 재시작
+#    원격 관리형 터널(--token으로 실행)이면 config.yml이 아니라 Cloudflare 대시보드나
+#    API(cfd_tunnel configurations)에서 ingress를 추가한다. CLI로는 ingress를 고칠 수 없다.
 curl https://meonjaldan-bot.kkardy.dev/healthz
 ```
 

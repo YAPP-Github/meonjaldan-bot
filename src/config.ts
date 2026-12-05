@@ -10,7 +10,7 @@ const EnvSchema = z.object({
   RELAY_API_KEYS: z.string().min(1, 'RELAY_API_KEYS가 비어 있습니다'),
   // 별칭=채널ID 목록. 여기 있는 채널에만 글을 올린다 (허용 목록).
   CHANNELS: z.string().min(1, 'CHANNELS가 비어 있습니다'),
-  PORT: z.coerce.number().int().positive().default(3000),
+  PORT: z.coerce.number().int().positive().default(4736),
   // 기본은 localhost에만 열어 둔다. 외부 접근은 Cloudflare Tunnel이 localhost로 연결해 준다.
   HOST: z.string().default('127.0.0.1'),
   RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(60),

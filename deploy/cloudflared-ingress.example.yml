@@ -6,6 +6,6 @@
 
 ingress:
   - hostname: meonjaldan-bot.kkardy.dev
-    service: http://127.0.0.1:3000
+    service: http://127.0.0.1:4736
   # ... 기존 항목들 ...
   - service: http_status:404
