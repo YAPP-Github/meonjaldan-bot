@@ -19,7 +19,6 @@ REPO_DIR="${MEONJALDAN_DIR:-$HOME/meonjaldan-bot}"
 LABEL="dev.meonjaldan.bot"
 DEPLOY_LABEL="dev.meonjaldan.deploy"
 DEFAULT_HOSTNAME="meonjaldan-bot.kkardy.dev"
-DEFAULT_CHANNELS="reference=C0CPES782CE"
 DEFAULT_PORT=4736
 
 say()  { print -P "%F{cyan}▶%f $*"; }
@@ -33,23 +32,6 @@ ask() { # ask <변수> <질문> [기본값]
   if [ -n "$__def" ]; then print -n "$__q [$__def]: " > /dev/tty; else print -n "$__q: " > /dev/tty; fi
   read -r __ans < /dev/tty || true
   typeset -g "$__var=${__ans:-$__def}"
-}
-# 채널 입력 정리: "C0123ABC"처럼 채널 ID만 주면 reference= 를 붙인다.
-normalize_channels() { # normalize_channels <입력>
-  local raw=${1// /} out="" part
-  for part in ${(s:,:)raw}; do
-    [ -z "$part" ] && continue
-    [[ "$part" != *=* ]] && part="reference=$part"
-    out+="${out:+,}$part"
-  done
-  print -r -- "$out"
-}
-valid_channels() { # valid_channels <정리된 값> → 모든 항목이 별칭=C… 형식이면 0
-  local part
-  [ -n "$1" ] || return 1
-  for part in ${(s:,:)1}; do
-    [[ "$part" =~ '^#?[A-Za-z0-9_-]+=[CGD][A-Z0-9]{6,}$' ]] || return 1
-  done
 }
 # 새로 만든 중계 API 키는 서버 시작이 실패해도 잃어버리지 않게 꼭 보여 준다.
 show_new_key() {
@@ -108,19 +90,12 @@ else
   [[ "$SLACK_BOT_TOKEN" == xoxb-* ]] || die "xoxb-로 시작하는 토큰이 아닙니다."
   ask_secret SLACK_SIGNING_SECRET "SLACK_SIGNING_SECRET"
   [ -n "$SLACK_SIGNING_SECRET" ] || die "Signing Secret이 비어 있습니다."
-  while true; do
-    ask CHANNELS "글을 올릴 채널 (별칭=채널ID, 쉼표로 구분. ID만 넣으면 reference=로 저장)" "$DEFAULT_CHANNELS"
-    CHANNELS=$(normalize_channels "$CHANNELS")
-    valid_channels "$CHANNELS" && break
-    warn "형식이 맞지 않습니다: \"$CHANNELS\" — 예) reference=C0CPES782CE"
-  done
   NEW_API_KEY=$(openssl rand -hex 32)
   umask 077
   cat > .env <<EOF
 SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN
 SLACK_SIGNING_SECRET=$SLACK_SIGNING_SECRET
 RELAY_API_KEYS=$NEW_API_KEY
-CHANNELS=$CHANNELS
 PORT=$DEFAULT_PORT
 HOST=127.0.0.1
 RATE_LIMIT_PER_MIN=60

@@ -11,3 +11,4 @@ releases/
 current
 previous
 .deploy/
+.slack-config-token

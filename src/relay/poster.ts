@@ -67,3 +67,35 @@ export function slackPoster(client: WebClient): Poster {
     },
   };
 }
+
+/**
+ * 공개 채널 이름 → ID. channels:read 권한이 필요하고, 5분 동안 목록을 기억한다.
+ */
+export function slackChannelLookup(client: WebClient, ttlMs = 5 * 60_000) {
+  let cache: { at: number; byName: Map<string, string> } | undefined;
+  const load = async () => {
+    const byName = new Map<string, string>();
+    let cursor: string | undefined;
+    do {
+      const r = await client.conversations.list({
+        types: 'public_channel',
+        exclude_archived: true,
+        limit: 1000,
+        cursor,
+      });
+      for (const c of r.channels ?? []) if (c.name && c.id) byName.set(c.name.toLowerCase(), c.id);
+      cursor = r.response_metadata?.next_cursor || undefined;
+    } while (cursor);
+    cache = { at: Date.now(), byName };
+    return byName;
+  };
+  return async (name: string): Promise<string | undefined> => {
+    const key = name.replace(/^#/, '').toLowerCase();
+    const fresh = cache && Date.now() - cache.at < ttlMs ? cache.byName : undefined;
+    const hit = fresh?.get(key);
+    if (hit) return hit;
+    // 처음 보는 이름이면 목록을 다시 받아 본다 (새로 만든 채널 반영). 30초에 한 번까지만.
+    if (cache && Date.now() - cache.at < 30_000) return undefined;
+    return (await load()).get(key);
+  };
+}

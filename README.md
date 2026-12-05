@@ -7,14 +7,15 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 
 | 기능 | 설명 |
 | --- | --- |
-| 중계 API `POST /api/v1/messages` | 외부(예약 작업 등)에서 내용을 보내면 허용된 채널에 봇으로 올립니다. 아이디어 뱅크 트렌드·다이제스트가 이 방식으로 들어옵니다. |
+| 중계 API `POST /api/v1/messages` | 외부(예약 작업 등)에서 내용을 보내면 원하는 공개 채널에 봇으로 올립니다. 아이디어 뱅크 트렌드·다이제스트가 이 방식으로 들어옵니다. |
 | 보내는 이름·아이콘 바꾸기 | 요청마다 `persona`로 "아이디어 뱅크 💡"처럼 다른 이름으로 올릴 수 있습니다. |
 | 멘션 핑 (예시) | 봇을 멘션하고 `ping`이라고 쓰면 답합니다. Slack 이벤트를 켜야 동작합니다. |
-| Slack에서 배포 `/deploy` | main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나 쓸 수 있고 기록은 #deploy에 남습니다. |
+| Slack에서 배포 `/deploy` | main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나, 어느 채널에서든 쓸 수 있고 기록은 그 채널에 남습니다. |
 
 ```
 예약 작업(Claude 등) ──HTTPS + API 키──▶ Cloudflare Tunnel ──▶ 맥 미니 localhost:4736 ──▶ Slack
 Slack 이벤트·명령   ──HTTPS + Slack 서명──▶      〃          ──▶      /slack/events
+Slack /deploy        ──▶ 맥 미니 배포 작업 ──▶ GitHub main 빌드·전환 (+ manifest.json을 Slack 앱 설정에 반영)
 ```
 
 - 언어: TypeScript (Node.js 22+)
@@ -28,7 +29,7 @@ Slack 이벤트·명령   ──HTTPS + Slack 서명──▶      〃          
 
 | 필드 | 필수 | 설명 |
 | --- | --- | --- |
-| `channel` | O | `CHANNELS`에 적은 별칭(예: `reference`) 또는 그 채널 ID |
+| `channel` | O | 채널 이름(`reference`, `#reference`)이나 채널 ID. 공개 채널이면 어디든 됩니다 (비공개 채널은 봇을 초대해야 함) |
 | `text` | O | 본문. Slack mrkdwn 형식(굵게 `*글자*`, 링크 `<URL\|글자>`). 39,000자까지 |
 | `replies` |  | 본 메시지 스레드에 차례로 달 답글 목록 (30개까지) |
 | `thread_ts` |  | 이미 있는 메시지의 스레드에 달 때 그 메시지 `ts` |
@@ -58,13 +59,13 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 | --- | --- | --- |
 | 400 | `invalid_payload` | 필드 형식 오류 (`details`에 이유) |
 | 401 | `unauthorized` | API 키가 없거나 틀림 |
-| 403 | `channel_not_allowed` | `CHANNELS`에 없는 채널 |
+| 404 | `channel_not_found` | 그런 이름의 공개 채널이 없음 |
 | 429 | `rate_limited` | 키당 1분 요청 수 초과 (`Retry-After` 초 뒤 재시도) |
 | 502 | `slack_error` | Slack이 거절함. `slack_error`에 이유(예: `not_in_channel`). 본 메시지가 이미 올라갔다면 `ts`, `replies_posted` 포함 |
 
 ### `GET /api/v1/channels`
 
-사용할 수 있는 채널 별칭 목록을 돌려줍니다 (API 키 필요).
+`CHANNELS`에 적은 별칭 목록을 돌려줍니다 (API 키 필요). 별칭은 선택 사항이라 비어 있을 수 있습니다.
 
 ### `GET /healthz`
 
@@ -80,14 +81,16 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 
 버튼을 누르면:
 
-1. #deploy(`DEPLOY_CHANNEL`)에 "누가 어떤 커밋을 배포하는지" 글이 올라갑니다.
+1. `/deploy`를 입력한 채널에 "누가 어떤 커밋을 배포하는지" 글이 올라갑니다.
 2. 맥 미니의 배포 작업(launchd `dev.meonjaldan.deploy` → `deploy/deploy.sh`)이 깨어납니다.
    봇과 다른 작업이라 봇을 재시작해도 배포가 끊기지 않습니다.
 3. main에 있는 커밋인지, GitHub Actions CI가 통과했는지 다시 확인합니다.
 4. `releases/<커밋>/`에 따로 빌드합니다. 지금 돌고 있는 폴더는 건드리지 않습니다.
 5. `current` 링크를 새 폴더로 바꾸고 봇을 재시작한 뒤, `/healthz`가 새 커밋을 돌려주는지 30초 동안 확인합니다.
 6. 결과를 스레드에 답니다. 새 버전이 뜨지 않으면 **직전 버전으로 자동으로 되돌립니다.**
+7. 그 버전의 `manifest.json`이 바뀌었으면 Slack 앱 설정(슬래시 명령·이벤트·권한)에도 반영합니다. 아래 "기능 추가하기" 참고.
 
+- 봇이 글을 쓸 수 없는 채널(봇이 없는 비공개 채널 등)에서는 시작하지 않고 안내만 합니다.
 - 배포되는 코드는 항상 GitHub `main`입니다. 그래서 main 브랜치 보호(PR 리뷰, CI 필수)를 켜 두는 것을 권합니다.
 - 한 번에 하나만 진행됩니다. 진행 중에 누르면 "진행 중"이라고 답합니다.
 - 로그: `logs/deploy.log`
@@ -101,8 +104,43 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
   current  → releases/...   launchd가 실행하는 버전
   previous → releases/...   /deploy rollback 대상
   .deploy/                  요청·잠금·배포 기록(history)
+  .slack-config-token       (선택) manifest 자동 반영용 앱 설정 refresh token
   logs/                     out.log, err.log, deploy.log
 ```
+
+## 기능 추가하기 (팀원용)
+
+코드를 main에 머지한 뒤 Slack에서 `/deploy` 하면 바로 쓸 수 있습니다.
+
+1. `src/features/` 아래에 파일을 하나 만들고 `src/features/index.ts`에 한 줄 등록합니다. `ping.ts`가 가장 짧은 예시입니다.
+   ```ts
+   // src/features/hello.ts
+   import type { App } from '@slack/bolt';
+   export function registerHello(app: App): void {
+     app.command('/hello', async ({ ack, respond }) => {
+       await ack();
+       await respond('안녕하세요!');
+     });
+   }
+   ```
+2. **새 슬래시 명령**을 만들었다면 `manifest.json`의 `features.slash_commands`에 같이 추가합니다
+   (`url`은 다른 명령과 같은 `https://meonjaldan-bot.kkardy.dev/slack/events`).
+   멘션·메시지·리액션 이벤트와 버튼은 이미 켜져 있어서 `manifest.json`을 고칠 필요가 없습니다.
+3. PR → CI 통과 → main 머지 → Slack에서 `/deploy` → **[배포하기]**.
+   배포가 끝나면 `manifest.json` 변경도 Slack 앱 설정에 자동으로 반영됩니다.
+
+미리 켜 둔 것 (대부분의 기능은 Slack 설정을 바꾸지 않고 만들 수 있습니다)
+
+| 종류 | 내용 |
+| --- | --- |
+| 권한 | 공개 채널 읽기·쓰기·참여, 멘션, DM, 리액션, 파일, 이모지, 사용자 정보 (`manifest.json`의 `oauth_config.scopes.bot`) |
+| 이벤트 | `app_mention`, `message.channels`(봇이 들어가 있는 공개 채널), `message.im`, `reaction_added`, `member_joined_channel` |
+| 버튼·모달 | Interactivity 켜짐 |
+
+- 새 **권한(scope)** 이 필요하면 `manifest.json`에 추가해도 되지만, 그 권한은 워크스페이스 관리자가 앱을 다시 설치해야 켜집니다. 배포 스레드에 안내가 남습니다.
+- `manifest.json`이 Slack 앱 설정의 원본입니다. Slack 설정 화면에서 직접 바꾼 내용은 다음 배포 때 `manifest.json` 내용으로 덮어써집니다.
+- 자동 반영에는 맥 미니의 `~/meonjaldan-bot/.slack-config-token`(앱 설정 refresh token, 권한 600)이 필요합니다. 없으면 반영만 건너뜁니다.
+  수동 반영: `zsh ~/meonjaldan-bot/deploy/deploy.sh --sync-manifest`
 
 ## 처음 설정
 
@@ -114,8 +152,7 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 3. 값 두 개를 챙깁니다 (어디에도 커밋하지 않기)
    - **OAuth & Permissions** → Bot User OAuth Token (`xoxb-`) → `SLACK_BOT_TOKEN`
    - **Basic Information** → Signing Secret → `SLACK_SIGNING_SECRET`
-4. 글을 올릴 채널 ID 확인: Slack에서 채널 이름 클릭 → 맨 아래 채널 ID (`C`로 시작)
-   - 비공개 채널이면 그 채널에서 `/invite @meonjaldan-bot`
+4. 공개 채널에는 초대 없이 글을 올립니다. 비공개 채널에 올리려면 그 채널에서 `/invite @meonjaldan-bot`
 
 ### 2. 로컬 실행
 
@@ -175,19 +212,11 @@ curl https://meonjaldan-bot.kkardy.dev/healthz
 
 - **비밀값은 `.env`에만** 둡니다. 저장소는 공개이므로 토큰·키를 코드, 이슈, PR에 절대 쓰지 않습니다.
 - 중계 API는 **API 키**(32자 이상, 고정 시간 비교)가 맞을 때만 받습니다. 호출하는 곳마다 키를 따로 주면 하나만 폐기하기 쉽습니다.
-- **채널 허용 목록**(`CHANNELS`)에 있는 채널에만 올립니다. 키가 새도 다른 채널은 건드릴 수 없습니다.
+- 중계 API는 **모든 공개 채널**에 올릴 수 있습니다(팀 결정: 단순하게 풀어 둠). 그래서 키가 새면 어느 공개 채널에든 글을 쓸 수 있으니 키 관리에 주의합니다.
 - 키당 **1분 요청 수 제한**이 있어 도배를 막습니다.
 - `/slack/events`는 Bolt가 **Slack 서명**을 검증합니다.
 - 키가 샜다고 의심되면: `.env`에서 그 키를 지우고 재시작 → 호출하는 쪽에 새 키 전달.
   Slack 토큰이 샜다면 Slack 앱 설정에서 **Revoke Tokens** 후 재설치.
-
-## 기능 추가하기
-
-1. `src/features/<기능>.ts`에 `register<기능>(app)` 함수를 만듭니다 ([Bolt 문서](https://docs.slack.dev/tools/bolt-js/) 참고).
-2. `src/features/index.ts`에 한 줄 추가합니다.
-3. 필요한 권한·명령·이벤트를 `manifest.json`에 추가하고, Slack 앱 설정의 **App Manifest**에도 반영합니다.
-   이벤트·슬래시 명령의 Request URL은 `https://<서버 주소>/slack/events` 입니다.
-4. `npm test` 후 PR.
 
 ## 개발
 

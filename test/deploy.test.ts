@@ -102,16 +102,13 @@ describe('배포 상태 파일', () => {
   });
 });
 
-describe('DEPLOY_CHANNEL 설정', () => {
-  const env = {
-    SLACK_BOT_TOKEN: 'xoxb-test',
-    SLACK_SIGNING_SECRET: 's',
-    RELAY_API_KEYS: 'k'.repeat(64),
-    CHANNELS: 'reference=C0123456',
-  };
-  it('비우면 꺼지고, 채널 ID 형식만 받는다', () => {
-    expect(loadConfig({ ...env, DEPLOY_CHANNEL: '' }).deployChannel).toBeUndefined();
-    expect(loadConfig({ ...env, DEPLOY_CHANNEL: 'C0DEPLOY1' }).deployChannel).toBe('C0DEPLOY1');
-    expect(() => loadConfig({ ...env, DEPLOY_CHANNEL: '#deploy' })).toThrow();
+describe('설정', () => {
+  it('CHANNELS 없이도 시작할 수 있다', () => {
+    const c = loadConfig({
+      SLACK_BOT_TOKEN: 'xoxb-test',
+      SLACK_SIGNING_SECRET: 's',
+      RELAY_API_KEYS: 'k'.repeat(64),
+    });
+    expect(c.channels.size).toBe(0);
   });
 });

@@ -3,6 +3,11 @@
 #
 #   deploy.sh               .deploy/request.json 요청을 처리한다 (Slack /deploy 버튼 → launchd dev.meonjaldan.deploy)
 #   deploy.sh --bootstrap   지금 checkout(HEAD)으로 릴리스를 만들고 current를 바꾼다 (설치 스크립트용, 재시작·Slack 알림 없음)
+#   deploy.sh --sync-manifest   지금 버전의 manifest.json을 Slack 앱 설정에 반영한다
+#
+# Slack 앱 설정 자동 반영: .slack-config-token 파일(앱 설정 refresh token)이 있으면, 배포가 성공할 때마다
+# 그 버전의 manifest.json(슬래시 명령·이벤트·권한)을 Slack에 올린다. 코드에 기능과 manifest 항목을 함께
+# 추가하고 /deploy 하면 Slack 쪽 설정까지 끝난다. 새 권한(scope)이 늘면 앱 재설치만 사람이 한다.
 #
 # 폴더 구조 ($MEONJALDAN_HOME, 기본 ~/meonjaldan-bot)
 #   .env                비밀값 (릴리스마다 심볼릭 링크로 연결)
@@ -25,6 +30,7 @@ STATE="$APP/.deploy"
 LOG="$APP/logs/deploy.log"
 BOT_LABEL="dev.meonjaldan.bot"
 REPO_SLUG="${GITHUB_REPO:-YAPP-Github/meonjaldan-bot}"
+SLACK_APP_ID="${SLACK_APP_ID:-A0CPCA1RU95}"
 KEEP_RELEASES=5
 mkdir -p "$REL" "$STATE" "$APP/logs"
 
@@ -122,6 +128,52 @@ prune() { # 최근 릴리스 몇 개와 current·previous만 남긴다
   done
 }
 
+MANIFEST_TOKEN="$APP/.slack-config-token"
+sync_manifest() { # sync_manifest <sha> — 그 릴리스의 manifest.json을 Slack 앱 설정에 반영 (바뀐 경우만)
+  local f="$REL/$1/manifest.json" out
+  [ -f "$MANIFEST_TOKEN" ] || { log "manifest 반영 생략: 토큰 파일 없음"; return 0; }
+  [ -f "$f" ] || return 0
+  local h; h=$(shasum -a 256 "$f" | cut -d' ' -f1)
+  [ "$h" = "$(cat "$STATE/manifest.sha256" 2>/dev/null)" ] && { log "manifest 변경 없음"; return 0; }
+  out=$(APP_ID="$SLACK_APP_ID" TOKEN_FILE="$MANIFEST_TOKEN" python3 -I - "$f" 2>>"$LOG" <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+
+def call(method, data, token=None):
+    h = {"Content-Type": "application/x-www-form-urlencoded"}
+    if token: h["Authorization"] = "Bearer " + token
+    r = urllib.request.Request("https://slack.com/api/" + method, data=urllib.parse.urlencode(data).encode(), headers=h)
+    return json.load(urllib.request.urlopen(r, timeout=20))
+
+tf = os.environ["TOKEN_FILE"]
+rot = call("tooling.tokens.rotate", {"refresh_token": open(tf).read().strip()})
+if not rot.get("ok"):
+    print("FAIL 토큰 갱신 실패(" + str(rot.get("error")) + ")"); sys.exit(0)
+tmp = tf + ".tmp"   # refresh token은 한 번 쓰면 바뀐다. 바로 저장한다.
+with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh: fh.write(rot["refresh_token"])
+os.replace(tmp, tf)
+
+manifest = json.dumps(json.load(open(sys.argv[1])), ensure_ascii=False)
+app = os.environ["APP_ID"]
+v = call("apps.manifest.validate", {"app_id": app, "manifest": manifest}, rot["token"])
+if not v.get("ok"):
+    errs = "; ".join("%s %s" % (e.get("pointer", ""), e.get("message", "")) for e in v.get("errors", []))
+    print("FAIL manifest.json 오류: " + (errs or str(v.get("error")))); sys.exit(0)
+u = call("apps.manifest.update", {"app_id": app, "manifest": manifest}, rot["token"])
+if not u.get("ok"):
+    print("FAIL 반영 실패(" + str(u.get("error")) + ")"); sys.exit(0)
+print("OK_SCOPES" if u.get("permissions_updated") else "OK")
+PY
+)
+  log "manifest 반영 결과: $out"
+  case "$out" in
+    OK) print "$h" > "$STATE/manifest.sha256"; notify ":gear: Slack 앱 설정(manifest.json)도 반영했어요." ;;
+    OK_SCOPES) print "$h" > "$STATE/manifest.sha256"
+      notify ":warning: Slack 앱 설정을 반영했는데 새 권한이 추가됐어요. 워크스페이스 관리자가 https://api.slack.com/apps/$SLACK_APP_ID/install-on-team 에서 앱을 다시 설치해야 새 권한이 켜져요." ;;
+    FAIL*) notify ":warning: 배포는 됐지만 Slack 앱 설정 반영은 실패했어요: ${out#FAIL }" ;;
+    *) notify ":warning: 배포는 됐지만 Slack 앱 설정 반영 결과를 알 수 없어요. logs/deploy.log를 확인해 주세요." ;;
+  esac
+}
+
 fail() { notify ":x: $1"; exit 1; }
 
 build_tail() { tail -n 15 "$BUILD_LOG" | sed 's/```//g'; }
@@ -140,6 +192,17 @@ if [ "${1:-}" = "--bootstrap" ]; then
     print "$(date +%s) $SHA install" >> "$STATE/history"
   fi
   prune
+  exit 0
+fi
+
+# ---------------------------------------------------------------- --sync-manifest (수동)
+if [ "${1:-}" = "--sync-manifest" ]; then
+  acquire_lock || { print "다른 배포가 진행 중입니다." >&2; exit 1; }
+  trap 'rm -rf "$LOCK"' EXIT
+  CUR=$(link_sha current); [ -n "$CUR" ] || { print "current 릴리스가 없습니다." >&2; exit 1; }
+  rm -f "$STATE/manifest.sha256"
+  notify() { log "notify: $1"; print -r -- "$1"; }
+  sync_manifest "$CUR"
   exit 0
 fi
 
@@ -174,6 +237,7 @@ if [ "$REQ_ACTION" = "rollback" ]; then
     [ -n "$CUR" ] && ln -sfh "releases/$CUR" "$APP/previous"
     print "$(date +%s) $PREV $REQ_USER" >> "$STATE/history"
     notify ":white_check_mark: 되돌리기 완료: $(link "$PREV") ($(( $(date +%s) - STARTED ))초)"
+    sync_manifest "$PREV"
     exit 0
   fi
   [ -n "$CUR" ] && switch_to "$CUR" && healthy "$CUR" &&
@@ -199,6 +263,7 @@ if healthy "$REQ_SHA"; then
   git -C "$APP" merge --ff-only -q "$REQ_SHA" >> "$LOG" 2>&1 || log "checkout fast-forward 생략"
   prune
   notify ":white_check_mark: 배포 완료: $(link "$REQ_SHA") ($(( $(date +%s) - STARTED ))초)"
+  sync_manifest "$REQ_SHA"
   exit 0
 fi
 

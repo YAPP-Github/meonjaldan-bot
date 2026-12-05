@@ -21,6 +21,7 @@ function setup(poster?: Partial<Poster>, rateLimitPerMin = 60) {
     relayRouter({
       apiKeys: [KEY, OTHER_KEY],
       channels: parseChannels('reference=C0123456,general=C0999999'),
+      lookup: async (name) => (name === 'random' ? 'C0RANDOM1' : undefined),
       rateLimitPerMin,
       poster: p,
     }),
@@ -44,14 +45,30 @@ describe('POST /api/v1/messages', () => {
     expect(r.status).toBe(401);
   });
 
-  it('허용 목록에 없는 채널이면 403', async () => {
+  it('별칭이 없어도 채널 이름이나 ID로 어느 공개 채널에든 올린다', async () => {
+    const { app, poster } = setup();
+    const byName = await request(app)
+      .post('/api/v1/messages')
+      .set('Authorization', `Bearer ${KEY}`)
+      .send({ channel: '#random', text: 'hi' });
+    expect(byName.status).toBe(200);
+    expect(poster.post).toHaveBeenLastCalledWith(expect.objectContaining({ channel: 'C0RANDOM1' }));
+    const byId = await request(app)
+      .post('/api/v1/messages')
+      .set('Authorization', `Bearer ${KEY}`)
+      .send({ channel: 'C0ANYTHING', text: 'hi' });
+    expect(byId.status).toBe(200);
+    expect(poster.post).toHaveBeenLastCalledWith(expect.objectContaining({ channel: 'C0ANYTHING' }));
+  });
+
+  it('찾을 수 없는 채널 이름이면 404', async () => {
     const { app, poster } = setup();
     const r = await request(app)
       .post('/api/v1/messages')
       .set('Authorization', `Bearer ${KEY}`)
-      .send({ channel: 'random', text: 'hi' });
-    expect(r.status).toBe(403);
-    expect(r.body.error).toBe('channel_not_allowed');
+      .send({ channel: 'nope', text: 'hi' });
+    expect(r.status).toBe(404);
+    expect(r.body.error).toBe('channel_not_found');
     expect(poster.post).not.toHaveBeenCalled();
   });
 
@@ -119,9 +136,10 @@ describe('POST /api/v1/messages', () => {
 });
 
 describe('설정 읽기', () => {
-  it('채널 형식 오류를 잡는다', () => {
+  it('채널 별칭 형식 오류를 잡고, 비어 있어도 된다', () => {
     expect(() => parseChannels('reference')).toThrow();
     expect(() => parseChannels('reference=abc')).toThrow();
+    expect(parseChannels('').size).toBe(0);
   });
   it('짧은 키를 거절한다', () => {
     expect(() => parseApiKeys('short')).toThrow();

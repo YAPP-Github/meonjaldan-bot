@@ -8,21 +8,14 @@ const EnvSchema = z.object({
   SLACK_SIGNING_SECRET: z.string().min(1, 'SLACK_SIGNING_SECRET이 비어 있습니다'),
   // 쉼표로 구분한 API 키 목록. 호출하는 곳마다 다른 키를 주면 하나만 바꾸기 쉽다.
   RELAY_API_KEYS: z.string().min(1, 'RELAY_API_KEYS가 비어 있습니다'),
-  // 별칭=채널ID 목록. 여기 있는 채널에만 글을 올린다 (허용 목록).
-  CHANNELS: z.string().min(1, 'CHANNELS가 비어 있습니다'),
+  // (선택) 별칭=채널ID 목록. 채널 이름이 바뀌어도 같은 곳에 올리고 싶을 때만 쓴다.
+  // 비워 두면 채널 이름(#reference)이나 ID로 어느 공개 채널에든 올린다.
+  CHANNELS: z.string().default(''),
   PORT: z.coerce.number().int().positive().default(4736),
   // 기본은 localhost에만 열어 둔다. 외부 접근은 Cloudflare Tunnel이 localhost로 연결해 준다.
   HOST: z.string().default('127.0.0.1'),
   RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(60),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
-  // /deploy 기록을 남길 채널 ID. 비우면 Slack 배포 기능이 꺼진다.
-  DEPLOY_CHANNEL: z.preprocess(
-    (v) => (v === '' ? undefined : v),
-    z
-      .string()
-      .regex(/^[CG][A-Z0-9]{6,}$/, 'DEPLOY_CHANNEL은 C로 시작하는 채널 ID여야 합니다')
-      .optional(),
-  ),
   // 맥 미니 설치 경로(.env, releases/, current 가 있는 곳). launchd가 넣어 준다.
   MEONJALDAN_HOME: z.string().optional(),
   // 배포할 코드가 있는 GitHub 저장소 (공개 저장소라 CI 조회에 토큰이 필요 없다)
@@ -41,7 +34,6 @@ export interface Config {
   host: string;
   rateLimitPerMin: number;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
-  deployChannel?: string;
   appHome: string;
   githubRepo: string;
 }
@@ -64,7 +56,6 @@ export function parseChannels(raw: string): Map<string, string> {
     }
     map.set(alias, id);
   }
-  if (map.size === 0) throw new Error('CHANNELS에 채널이 하나도 없습니다');
   return map;
 }
 
@@ -98,7 +89,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: e.HOST,
     rateLimitPerMin: e.RATE_LIMIT_PER_MIN,
     logLevel: e.LOG_LEVEL,
-    deployChannel: e.DEPLOY_CHANNEL,
     appHome: e.MEONJALDAN_HOME ?? process.cwd(),
     githubRepo: e.GITHUB_REPO,
   };

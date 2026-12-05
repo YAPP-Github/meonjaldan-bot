@@ -3,7 +3,7 @@ import { App, ExpressReceiver, LogLevel } from '@slack/bolt';
 import type { Config } from './config';
 import { registerFeatures } from './features';
 import { readRevision } from './version';
-import { type Poster, slackPoster } from './relay/poster';
+import { type Poster, slackChannelLookup, slackPoster } from './relay/poster';
 import { relayRouter } from './relay/router';
 
 const LOG_LEVELS: Record<Config['logLevel'], LogLevel> = {
@@ -24,7 +24,10 @@ export interface BuiltServer {
  *  - /slack/events : Slack이 보내는 이벤트·명령 (Bolt가 서명을 검증)
  *  - /api/v1/*     : 예약 작업 등 외부에서 내용을 보내면 Slack에 올려 주는 중계 API (API 키 검증)
  */
-export function buildServer(config: Config, opts: { poster?: Poster } = {}): BuiltServer {
+export function buildServer(
+  config: Config,
+  opts: { poster?: Poster; lookup?: (name: string) => Promise<string | undefined> } = {},
+): BuiltServer {
   const http = express();
   http.disable('x-powered-by');
   // Cloudflare Tunnel 뒤에서 실제 접속 IP를 읽기 위해 프록시 1단계를 신뢰한다.
@@ -55,6 +58,7 @@ export function buildServer(config: Config, opts: { poster?: Poster } = {}): Bui
     relayRouter({
       apiKeys: config.apiKeys,
       channels: config.channels,
+      lookup: opts.lookup ?? slackChannelLookup(app.client),
       rateLimitPerMin: config.rateLimitPerMin,
       poster: opts.poster ?? slackPoster(app.client),
       log: (m) => app.logger.info(m),

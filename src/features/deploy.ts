@@ -12,6 +12,7 @@ import type { Config } from '../config';
  *   /deploy status     지금 돌고 있는 버전과 마지막 배포 기록
  *   /deploy rollback   직전 버전으로 되돌리기 버튼
  *
+ * 어느 채널에서든 쓸 수 있고, 배포 기록은 /deploy를 입력한 채널에 남는다.
  * 실제 빌드·재시작은 봇 바깥의 launchd 작업(dev.meonjaldan.deploy → deploy/deploy.sh)이 한다.
  * 봇이 자기 자신을 재시작하므로, 봇 안에서 돌리면 재시작하는 순간 배포도 끊기기 때문이다.
  * 봇은 요청 파일(.deploy/request.json)을 쓰고 그 작업을 깨우기만 한다.
@@ -292,13 +293,6 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
         await respond({ response_type: 'ephemeral', text: '이 워크스페이스 멤버만 배포할 수 있어요.' });
         return;
       }
-      if (!config.deployChannel) {
-        await respond({
-          response_type: 'ephemeral',
-          text: '배포 채널(DEPLOY_CHANNEL)이 설정되지 않아 배포 기능이 꺼져 있어요.',
-        });
-        return;
-      }
       const sub = parseSubcommand(command.text);
       const state = await readDeployState(home);
       const current = state.current ?? version;
@@ -355,8 +349,9 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
       const kind = action.action_id === 'deploy_confirm' ? 'deploy' : 'rollback';
       const sha = action.value ?? '';
       const user = body.user.id;
+      const channel = body.channel?.id;
       try {
-        if (!(await sameTeam(body.team?.id)) || !config.deployChannel || !SHA.test(sha)) {
+        if (!(await sameTeam(body.team?.id)) || !channel || !SHA.test(sha)) {
           await respond({ replace_original: true, text: '배포할 수 없는 요청이에요.' });
           return;
         }
@@ -371,31 +366,37 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
         }
         const info = await gh.commit(sha).catch(() => ({ sha, subject: '', author: '' }));
         const what = `${commitLink(repo, sha)} ${esc(info.subject)}`;
-        const start = await client.chat.postMessage({
-          channel: config.deployChannel,
-          text:
-            kind === 'deploy'
-              ? `:rocket: <@${user}> 님이 배포를 시작했어요: ${what}`
-              : `:rewind: <@${user}> 님이 이전 버전으로 되돌리기를 시작했어요: ${what}`,
-          unfurl_links: false,
-        });
-        if (!start.ts) throw new Error('배포 채널에 글을 올리지 못했어요');
-        await writeRequest(home, { action: kind, sha, user, channel: config.deployChannel, thread: start.ts });
+        // 배포 기록은 /deploy를 입력한 채널에 남긴다. 봇이 글을 쓸 수 없는 채널이면 시작하지 않는다.
+        const start = await client.chat
+          .postMessage({
+            channel,
+            text:
+              kind === 'deploy'
+                ? `:rocket: <@${user}> 님이 배포를 시작했어요: ${what}`
+                : `:rewind: <@${user}> 님이 이전 버전으로 되돌리기를 시작했어요: ${what}`,
+            unfurl_links: false,
+          })
+          .catch(() => undefined);
+        if (!start?.ts) {
+          await respond({
+            replace_original: true,
+            text: '이 채널에는 봇이 글을 쓸 수 없어서 배포를 시작하지 않았어요. 공개 채널에서 `/deploy`를 다시 입력해 주세요. (비공개 채널이면 `/invite @meonjaldan-bot` 후 사용)',
+          });
+          return;
+        }
+        await writeRequest(home, { action: kind, sha, user, channel, thread: start.ts });
         try {
           await wake();
         } catch (err) {
           await fs.rm(path.join(home, '.deploy', 'request.json'), { force: true });
           await client.chat.postMessage({
-            channel: config.deployChannel,
+            channel,
             thread_ts: start.ts,
             text: `:x: 배포 작업을 시작하지 못했어요 (${(err as Error).message}). 맥 미니에서 \`launchctl print gui/$(id -u)/${DEPLOY_JOB}\`를 확인해 주세요.`,
           });
           throw err;
         }
-        await respond({
-          replace_original: true,
-          text: `시작했어요. 진행 상황은 <#${config.deployChannel}> 에서 볼 수 있어요.`,
-        });
+        await respond({ replace_original: true, text: '시작했어요. 진행 상황은 이 채널의 스레드에 남아요.' });
       } catch (err) {
         app.logger.error(`배포 버튼 처리 실패: ${(err as Error).message}`);
         await respond({ replace_original: true, text: `배포를 시작하지 못했어요: ${(err as Error).message}` });
