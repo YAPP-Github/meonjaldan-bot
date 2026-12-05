@@ -92,6 +92,7 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 7. 그 버전의 `manifest.json`이 바뀌었으면 Slack 앱 설정(슬래시 명령·이벤트·권한)에도 반영합니다. 아래 "기능 추가하기" 참고.
 
 - #deploy 채널이 없거나 보관돼서 글을 쓸 수 없으면 시작하지 않고 안내만 합니다.
+- 기록 채널은 맥 미니 `.env`의 `DEPLOY_CHANNEL`(채널 이름이나 ID, 기본값 `deploy`)로 바꿀 수 있습니다.
 - 배포되는 코드는 항상 GitHub `main`입니다. 그래서 main 브랜치 보호(PR 리뷰, CI 필수)를 켜 두는 것을 권합니다.
 - 한 번에 하나만 진행됩니다. 진행 중에 누르면 "진행 중"이라고 답합니다.
 - 로그: `logs/deploy.log`
