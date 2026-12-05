@@ -61,6 +61,8 @@ describe('deployBlocks', () => {
 
   it('이미 최신이거나 배포 중이면 버튼이 없다', () => {
     expect(deployBlocks({ ...base, current: B, ci: 'success' }).text).toContain('이미');
+    expect(deployBlocks({ ...base, current: B, ci: 'success' }).text).toContain('먼잘단 봇');
+    expect(deployBlocks({ ...base, ci: 'success' }).text).toContain('먼잘단 봇');
     expect(hasButton(deployBlocks({ ...base, ci: 'success', deploying: true }).blocks)).toBe(false);
   });
 });
@@ -110,5 +112,14 @@ describe('설정', () => {
       RELAY_API_KEYS: 'k'.repeat(64),
     });
     expect(c.channels.size).toBe(0);
+  });
+
+  it('배포 기록 채널 기본값은 deploy', () => {
+    const c = loadConfig({
+      SLACK_BOT_TOKEN: 'xoxb-test',
+      SLACK_SIGNING_SECRET: 's',
+      RELAY_API_KEYS: 'k'.repeat(64),
+    });
+    expect(c.deployChannel).toBe('deploy');
   });
 });

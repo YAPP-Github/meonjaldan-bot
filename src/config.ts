@@ -23,6 +23,8 @@ const EnvSchema = z.object({
     .string()
     .regex(/^[\w.-]+\/[\w.-]+$/, 'GITHUB_REPO는 owner/repo 형식이어야 합니다')
     .default('YAPP-Github/meonjaldan-bot'),
+  // /deploy 기록을 남길 채널 (이름 또는 ID). 어느 채널에서 /deploy를 입력해도 기록은 여기에 모인다.
+  DEPLOY_CHANNEL: z.string().min(1).default('deploy'),
 });
 
 export interface Config {
@@ -36,6 +38,7 @@ export interface Config {
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   appHome: string;
   githubRepo: string;
+  deployChannel: string;
 }
 
 const CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
@@ -91,5 +94,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: e.LOG_LEVEL,
     appHome: e.MEONJALDAN_HOME ?? process.cwd(),
     githubRepo: e.GITHUB_REPO,
+    deployChannel: e.DEPLOY_CHANNEL,
   };
 }

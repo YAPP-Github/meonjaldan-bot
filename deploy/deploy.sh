@@ -166,15 +166,15 @@ PY
 )
   log "manifest 반영 결과: $out"
   case "$out" in
-    OK) print "$h" > "$STATE/manifest.sha256"; notify ":gear: Slack 앱 설정(manifest.json)도 반영했어요." ;;
+    OK) print "$h" > "$STATE/manifest.sha256"; notify ":gear: 먼잘단 봇 Slack 앱 설정(manifest.json)도 반영했어요." ;;
     OK_SCOPES) print "$h" > "$STATE/manifest.sha256"
-      notify ":warning: Slack 앱 설정을 반영했는데 새 권한이 추가됐어요. 워크스페이스 관리자가 https://api.slack.com/apps/$SLACK_APP_ID/install-on-team 에서 앱을 다시 설치해야 새 권한이 켜져요." ;;
-    FAIL*) notify ":warning: 배포는 됐지만 Slack 앱 설정 반영은 실패했어요: ${out#FAIL }" ;;
-    *) notify ":warning: 배포는 됐지만 Slack 앱 설정 반영 결과를 알 수 없어요. logs/deploy.log를 확인해 주세요." ;;
+      notify ":warning: 먼잘단 봇 Slack 앱 설정을 반영했는데 권한 목록이 바뀌었어요. 워크스페이스 관리자가 https://api.slack.com/apps/$SLACK_APP_ID/install-on-team 에서 앱을 다시 설치해야 바뀐 권한이 적용돼요." ;;
+    FAIL*) notify ":warning: 먼잘단 봇 배포는 됐지만 Slack 앱 설정 반영은 실패했어요: ${out#FAIL }" ;;
+    *) notify ":warning: 먼잘단 봇 배포는 됐지만 Slack 앱 설정 반영 결과를 알 수 없어요. logs/deploy.log를 확인해 주세요." ;;
   esac
 }
 
-fail() { notify ":x: $1"; exit 1; }
+fail() { notify ":x: [먼잘단 봇] $1"; exit 1; }
 
 build_tail() { tail -n 15 "$BUILD_LOG" | sed 's/```//g'; }
 
@@ -236,7 +236,7 @@ if [ "$REQ_ACTION" = "rollback" ]; then
   if healthy "$PREV"; then
     [ -n "$CUR" ] && ln -sfh "releases/$CUR" "$APP/previous"
     print "$(date +%s) $PREV $REQ_USER" >> "$STATE/history"
-    notify ":white_check_mark: 되돌리기 완료: $(link "$PREV") ($(( $(date +%s) - STARTED ))초)"
+    notify ":white_check_mark: 먼잘단 봇 되돌리기 완료: $(link "$PREV") ($(( $(date +%s) - STARTED ))초)"
     sync_manifest "$PREV"
     exit 0
   fi
@@ -249,7 +249,7 @@ fi
 git -C "$APP" fetch -q origin main >> "$LOG" 2>&1 || fail "GitHub에서 코드를 받지 못했어요."
 git -C "$APP" merge-base --is-ancestor "$REQ_SHA" origin/main 2>/dev/null || fail "main 브랜치에 없는 커밋이라 배포하지 않았어요."
 ci_ok "$REQ_SHA" || fail "CI가 통과하지 않은 커밋이라 배포하지 않았어요."
-[ "$REQ_SHA" = "$CUR" ] && { notify "이미 이 버전이 돌고 있어요: $(link "$REQ_SHA")"; exit 0; }
+[ "$REQ_SHA" = "$CUR" ] && { notify "먼잘단 봇은 이미 이 버전이 돌고 있어요: $(link "$REQ_SHA")"; exit 0; }
 
 build_release "$REQ_SHA" || fail "빌드에 실패해서 배포하지 않았어요. 지금 버전은 그대로예요.
 \`\`\`
@@ -262,7 +262,7 @@ if healthy "$REQ_SHA"; then
   print "$(date +%s) $REQ_SHA $REQ_USER" >> "$STATE/history"
   git -C "$APP" merge --ff-only -q "$REQ_SHA" >> "$LOG" 2>&1 || log "checkout fast-forward 생략"
   prune
-  notify ":white_check_mark: 배포 완료: $(link "$REQ_SHA") ($(( $(date +%s) - STARTED ))초)"
+  notify ":white_check_mark: 먼잘단 봇 배포 완료: $(link "$REQ_SHA") ($(( $(date +%s) - STARTED ))초)"
   sync_manifest "$REQ_SHA"
   exit 0
 fi

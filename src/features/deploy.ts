@@ -4,15 +4,18 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { App, BlockAction, ButtonAction } from '@slack/bolt';
 import type { Config } from '../config';
+import { slackChannelLookup } from '../relay/poster';
+import { resolveChannel } from '../relay/router';
 
 /**
- * Slack에서 봇을 배포한다.
+ * Slack에서 먼잘단 봇 자신을 배포한다.
  *
  *   /deploy            main 최신 커밋과 지금 버전을 비교해 보여 주고 [배포하기] 버튼을 준다
  *   /deploy status     지금 돌고 있는 버전과 마지막 배포 기록
  *   /deploy rollback   직전 버전으로 되돌리기 버튼
  *
- * 어느 채널에서든 쓸 수 있고, 배포 기록은 /deploy를 입력한 채널에 남는다.
+ * 어느 채널에서든 쓸 수 있고, 배포 기록은 항상 DEPLOY_CHANNEL(기본 #deploy)에 남는다.
+ * #deploy는 다른 서비스 배포에도 쓰는 채널이라, 기록 글에는 "먼잘단 봇"을 명시한다.
  * 실제 빌드·재시작은 봇 바깥의 launchd 작업(dev.meonjaldan.deploy → deploy/deploy.sh)이 한다.
  * 봇이 자기 자신을 재시작하므로, 봇 안에서 돌리면 재시작하는 순간 배포도 끊기기 때문이다.
  * 봇은 요청 파일(.deploy/request.json)을 쓰고 그 작업을 깨우기만 한다.
@@ -188,10 +191,11 @@ export function deployBlocks(v: DeployView): { text: string; blocks: Block[] } {
   }
   const head = `${commitLink(v.repo, v.head.sha)} ${esc(v.head.subject)}`;
   if (v.current === v.head.sha) {
-    const text = `이미 main 최신 버전이 돌고 있어요: ${head}`;
+    const text = `먼잘단 봇은 이미 main 최신 버전이 돌고 있어요: ${head}`;
     return { text, blocks: [section(text)] };
   }
   const lines = [
+    '*먼잘단 봇 배포*',
     `*배포할 버전 (main 최신)*  ${head}`,
     `*지금 돌고 있는 버전*  ${v.current ? commitLink(v.repo, v.current) : '알 수 없음'}`,
   ];
@@ -222,7 +226,7 @@ export function deployBlocks(v: DeployView): { text: string; blocks: Block[] } {
   } else {
     blocks.push(section('CI가 통과하지 않은 커밋이라 배포할 수 없어요.'));
   }
-  return { text: `배포할 버전: ${short(v.head.sha)} ${v.head.subject}`, blocks };
+  return { text: `먼잘단 봇 배포할 버전: ${short(v.head.sha)} ${v.head.subject}`, blocks };
 }
 
 export function rollbackBlocks(
@@ -240,11 +244,12 @@ export function rollbackBlocks(
     return { text, blocks: [section(text)] };
   }
   const text = [
+    '*먼잘단 봇 되돌리기*',
     `*되돌릴 버전*  ${commitLink(repo, previous.sha)} ${esc(previous.subject)}`,
     `*지금 돌고 있는 버전*  ${current ? commitLink(repo, current) : '알 수 없음'}`,
   ].join('\n');
   return {
-    text: `되돌릴 버전: ${short(previous.sha)}`,
+    text: `먼잘단 봇 되돌릴 버전: ${short(previous.sha)}`,
     blocks: [
       section(text),
       {
@@ -264,13 +269,14 @@ export function rollbackBlocks(
 }
 
 const HELP =
-  '`/deploy` — main 최신 버전 배포\n`/deploy status` — 지금 버전과 마지막 배포 기록\n`/deploy rollback` — 직전 버전으로 되돌리기';
+  '*먼잘단 봇 배포 명령* (기록은 #deploy에 남아요)\n`/deploy` — main 최신 버전 배포\n`/deploy status` — 지금 버전과 마지막 배포 기록\n`/deploy rollback` — 직전 버전으로 되돌리기';
 
 // ------------------------------------------------------------------ 등록
 
 export interface DeployDeps {
   github?: GitHub;
   wake?: () => Promise<void>;
+  lookup?: (name: string) => Promise<string | undefined>;
 }
 
 export function registerDeploy(app: App, config: Config, version?: string, deps: DeployDeps = {}): void {
@@ -278,6 +284,8 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
   const wake = deps.wake ?? wakeDeployJob;
   const repo = config.githubRepo;
   const home = config.appHome;
+  const lookup = deps.lookup ?? slackChannelLookup(app.client);
+  const deployChannelName = config.deployChannel.replace(/^#/, '');
 
   // 이 워크스페이스 사람만 쓸 수 있게 한다 (Slack Connect로 들어온 다른 조직 사용자 제외).
   let teamId: string | undefined;
@@ -304,12 +312,13 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
       if (sub === 'status') {
         const cur = current ? await gh.commit(current).catch(() => undefined) : undefined;
         const lines = [
+          '*먼잘단 봇 상태*',
           `*지금 돌고 있는 버전*  ${current ? `${commitLink(repo, current)} ${esc(cur?.subject ?? '')}` : '알 수 없음'}`,
         ];
         if (state.last) {
           lines.push(
             `*마지막 배포*  <!date^${state.last.at}^{date_short_pretty} {time}|${new Date(state.last.at * 1000).toISOString()}>` +
-              (state.last.user ? ` · <@${state.last.user}>` : ''),
+              (state.last.user && /^[UW][A-Z0-9]+$/.test(state.last.user) ? ` · <@${state.last.user}>` : ''),
           );
         }
         if (state.previous) lines.push(`*되돌릴 수 있는 버전*  ${commitLink(repo, state.previous)}`);
@@ -349,9 +358,8 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
       const kind = action.action_id === 'deploy_confirm' ? 'deploy' : 'rollback';
       const sha = action.value ?? '';
       const user = body.user.id;
-      const channel = body.channel?.id;
       try {
-        if (!(await sameTeam(body.team?.id)) || !channel || !SHA.test(sha)) {
+        if (!(await sameTeam(body.team?.id)) || !SHA.test(sha)) {
           await respond({ replace_original: true, text: '배포할 수 없는 요청이에요.' });
           return;
         }
@@ -366,21 +374,24 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
         }
         const info = await gh.commit(sha).catch(() => ({ sha, subject: '', author: '' }));
         const what = `${commitLink(repo, sha)} ${esc(info.subject)}`;
-        // 배포 기록은 /deploy를 입력한 채널에 남긴다. 봇이 글을 쓸 수 없는 채널이면 시작하지 않는다.
-        const start = await client.chat
-          .postMessage({
-            channel,
-            text:
-              kind === 'deploy'
-                ? `:rocket: <@${user}> 님이 배포를 시작했어요: ${what}`
-                : `:rewind: <@${user}> 님이 이전 버전으로 되돌리기를 시작했어요: ${what}`,
-            unfurl_links: false,
-          })
-          .catch(() => undefined);
-        if (!start?.ts) {
+        // 배포 기록은 어디서 눌렀든 #deploy(DEPLOY_CHANNEL)에 남긴다. 그 채널에 못 쓰면 시작하지 않는다.
+        const channel = await resolveChannel(config.deployChannel, config.channels, lookup).catch(() => undefined);
+        const start = channel
+          ? await client.chat
+              .postMessage({
+                channel,
+                text:
+                  kind === 'deploy'
+                    ? `:rocket: <@${user}> 님이 *먼잘단 봇* 배포를 시작했어요: ${what}`
+                    : `:rewind: <@${user}> 님이 *먼잘단 봇*을 이전 버전으로 되돌리기 시작했어요: ${what}`,
+                unfurl_links: false,
+              })
+              .catch(() => undefined)
+          : undefined;
+        if (!channel || !start?.ts) {
           await respond({
             replace_original: true,
-            text: '이 채널에는 봇이 글을 쓸 수 없어서 배포를 시작하지 않았어요. 공개 채널에서 `/deploy`를 다시 입력해 주세요. (비공개 채널이면 `/invite @meonjaldan-bot` 후 사용)',
+            text: `#${deployChannelName} 채널에 기록을 남길 수 없어서 배포를 시작하지 않았어요. 채널이 있는지(보관되지 않았는지) 확인해 주세요.`,
           });
           return;
         }
@@ -396,7 +407,7 @@ export function registerDeploy(app: App, config: Config, version?: string, deps:
           });
           throw err;
         }
-        await respond({ replace_original: true, text: '시작했어요. 진행 상황은 이 채널의 스레드에 남아요.' });
+        await respond({ replace_original: true, text: `시작했어요. 진행 상황은 <#${channel}> 채널의 스레드에 남아요.` });
       } catch (err) {
         app.logger.error(`배포 버튼 처리 실패: ${(err as Error).message}`);
         await respond({ replace_original: true, text: `배포를 시작하지 못했어요: ${(err as Error).message}` });
