@@ -21,6 +21,13 @@
         "description": "먼잘단 봇을 GitHub main 최신 버전으로 배포",
         "usage_hint": "[status | rollback]",
         "should_escape": false
+      },
+      {
+        "command": "/calendar",
+        "url": "https://meonjaldan-bot.kkardy.dev/slack/events",
+        "description": "먼잘단 노션 일정 보기",
+        "usage_hint": "[week | month]",
+        "should_escape": false
       }
     ]
   },
