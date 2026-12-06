@@ -12,3 +12,4 @@ current
 previous
 .deploy/
 .slack-config-token
+.calendar/

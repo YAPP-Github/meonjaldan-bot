@@ -10,6 +10,7 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 | 중계 API `POST /api/v1/messages` | 외부(예약 작업 등)에서 내용을 보내면 원하는 공개 채널에 봇으로 올립니다. 아이디어 뱅크 트렌드·다이제스트가 이 방식으로 들어옵니다. |
 | 보내는 이름·아이콘 바꾸기 | 요청마다 `persona`로 "아이디어 뱅크 💡"처럼 다른 이름으로 올릴 수 있습니다. |
 | 멘션 핑 (예시) | 봇을 멘션하고 `ping`이라고 쓰면 답합니다. Slack 이벤트를 켜야 동작합니다. |
+| 노션 일정 `/calendar` | 먼잘단 노션 `일정` DB를 Slack에서 봅니다. `CALENDAR_CHANNEL`을 정하면 월요일엔 이번 주 일정, 다른 날엔 내일 일정(D-1)을 자동으로 올립니다. |
 | Slack에서 배포 `/deploy` | 먼잘단 봇의 main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나, 어느 채널에서든 쓸 수 있고 기록은 항상 #deploy에 남습니다. |
 
 ```
@@ -106,9 +107,34 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
   current  → releases/...   launchd가 실행하는 버전
   previous → releases/...   /deploy rollback 대상
   .deploy/                  요청·잠금·배포 기록(history)
+  .calendar/sent.json       일정 자동 공지 보낸 기록
   .slack-config-token       (선택) manifest 자동 반영용 앱 설정 refresh token
   logs/                     out.log, err.log, deploy.log
 ```
+
+## 노션 일정 (`/calendar`)
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/calendar` | 앞으로 30일 일정 (본인에게만 보임) |
+| `/calendar week` | 이번 주(월~일) 일정 |
+| `/calendar month` | 이번 달 일정 |
+
+자동 공지 (`CALENDAR_CHANNEL`을 정했을 때, 매일 `CALENDAR_NOTIFY_HOUR`시 KST)
+
+- **월요일**: 이번 주 일정을 모아서 올립니다.
+- **화~일**: 내일 일정이 있으면 D-1 알림을 올립니다. 일정이 없는 날은 아무것도 올리지 않습니다.
+- 보낸 기록은 `~/meonjaldan-bot/.calendar/sent.json`에 남아서, 재시작하거나 `/deploy`해도 같은 공지를 두 번 올리지 않습니다.
+  정한 시각에 봇이 꺼져 있었다면 그날 안에 다시 켜졌을 때 올립니다.
+
+설정 (노션 워크스페이스 **관리자**가 해야 합니다. 게스트는 integration을 연결할 수 없습니다)
+
+1. https://www.notion.so/profile/integrations → **New integration** → 종류 Internal, 권한은 **Read content**만 켭니다.
+2. **Internal Integration Secret**을 맥 미니 `.env`의 `NOTION_TOKEN`에 넣습니다.
+3. 노션 `일정` DB 페이지 → `···` → **Connections** → 방금 만든 integration을 추가합니다. 이걸 빼먹으면 `/calendar`가 404 안내를 보여 줍니다.
+4. `.env`에 `NOTION_CALENDAR_ID`(DB 링크나 ID)와 `CALENDAR_CHANNEL`(선택)을 넣고 재시작하거나 `/deploy` 합니다.
+
+DB 속성은 제목(title)과 날짜(`NOTION_DATE_PROPERTY`, 기본 `Date`)만 쓰고, 다중 선택(`Tags`)이 있으면 태그로 함께 보여 줍니다.
 
 ## 기능 추가하기 (팀원용)
 

@@ -25,6 +25,15 @@ const EnvSchema = z.object({
     .default('YAPP-Github/meonjaldan-bot'),
   // /deploy 기록을 남길 채널 (이름 또는 ID). 어느 채널에서 /deploy를 입력해도 기록은 여기에 모인다.
   DEPLOY_CHANNEL: z.string().min(1).default('deploy'),
+  // (선택) 노션 일정 DB. 둘 다 있어야 /calendar가 켜진다. 토큰은 Notion integration의 Internal secret.
+  NOTION_TOKEN: z.string().optional(),
+  NOTION_CALENDAR_ID: z.string().optional(),
+  // 일정 DB의 날짜 속성 이름
+  NOTION_DATE_PROPERTY: z.string().min(1).default('Date'),
+  // (선택) 일정 자동 공지 채널 (이름 또는 ID). 비우면 자동 공지는 끈다.
+  CALENDAR_CHANNEL: z.string().optional(),
+  // 자동 공지 시각 (KST, 0~23시)
+  CALENDAR_NOTIFY_HOUR: z.coerce.number().int().min(0).max(23).default(9),
 });
 
 export interface Config {
@@ -39,6 +48,22 @@ export interface Config {
   appHome: string;
   githubRepo: string;
   deployChannel: string;
+  /** NOTION_TOKEN과 NOTION_CALENDAR_ID가 모두 있을 때만 채운다 */
+  calendar?: {
+    notionToken: string;
+    databaseId: string;
+    dateProperty: string;
+    channel?: string;
+    notifyHour: number;
+  };
+}
+
+/** 노션 URL이나 ID에서 32자리 DB ID를 뽑는다. */
+export function parseNotionId(raw: string): string {
+  const compact = raw.replace(/-/g, '');
+  const m = compact.match(/([0-9a-f]{32})(?:[?#]|$)/i) ?? compact.match(/([0-9a-f]{32})/i);
+  if (!m) throw new Error('NOTION_CALENDAR_ID는 노션 DB 링크나 32자리 ID여야 합니다');
+  return m[1].toLowerCase();
 }
 
 const CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
@@ -95,5 +120,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appHome: e.MEONJALDAN_HOME ?? process.cwd(),
     githubRepo: e.GITHUB_REPO,
     deployChannel: e.DEPLOY_CHANNEL,
+    calendar:
+      e.NOTION_TOKEN && e.NOTION_CALENDAR_ID
+        ? {
+            notionToken: e.NOTION_TOKEN,
+            databaseId: parseNotionId(e.NOTION_CALENDAR_ID),
+            dateProperty: e.NOTION_DATE_PROPERTY,
+            channel: e.CALENDAR_CHANNEL?.trim() || undefined,
+            notifyHour: e.CALENDAR_NOTIFY_HOUR,
+          }
+        : undefined,
   };
 }
