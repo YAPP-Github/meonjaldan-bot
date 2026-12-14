@@ -32,8 +32,8 @@
       {
         "command": "/otp",
         "url": "https://meonjaldan-bot.kkardy.dev/slack/events",
-        "description": "공용 Google 계정 2단계 인증 코드 받기 (본인에게만 보임)",
-        "usage_hint": "[계정 이름]",
+        "description": "공용 계정 서비스별 2단계 인증 코드 받기 (본인에게만 보임)",
+        "usage_hint": "[서비스·이메일, 예: 구글 / 깃허브 2fa]",
         "should_escape": false
       }
     ]
