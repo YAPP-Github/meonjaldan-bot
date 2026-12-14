@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { base32Decode } from './otp/totp';
 
 /**
  * 환경 변수에서 설정을 읽는다. 비밀값은 저장소에 두지 않고 .env(또는 launchd 환경)로만 넣는다.
@@ -34,6 +35,12 @@ const EnvSchema = z.object({
   CALENDAR_CHANNEL: z.string().optional(),
   // 자동 공지 시각 (KST, 0~23시)
   CALENDAR_NOTIFY_HOUR: z.coerce.number().int().min(0).max(23).default(9),
+  // (선택) /otp 공용 Google 계정 2단계 인증 비밀키. {"이름": "BASE32비밀키"} JSON. 비우면 /otp는 꺼진다.
+  OTP_ACCOUNTS: z.string().optional(),
+  // (선택) /otp를 쓸 수 있는 Slack 사용자 ID (쉼표 구분). 비우면 워크스페이스 멤버 누구나(봇·게스트 제외)
+  OTP_ALLOWED_USERS: z.string().default(''),
+  // (선택) /otp 사용 기록(누가·언제·어느 계정)을 남길 채널. 코드 값은 남기지 않는다.
+  OTP_LOG_CHANNEL: z.string().optional(),
 });
 
 export interface Config {
@@ -56,6 +63,21 @@ export interface Config {
     channel?: string;
     notifyHour: number;
   };
+  /** OTP_ACCOUNTS에 계정이 하나 이상 있을 때만 채운다 */
+  otp?: OtpConfig;
+}
+
+export interface OtpAccount {
+  name: string;
+  /** base32를 푼 비밀키. 로그에 남기지 않는다. */
+  key: Buffer;
+}
+
+export interface OtpConfig {
+  accounts: OtpAccount[];
+  /** 비어 있으면 워크스페이스 멤버 누구나 */
+  allowedUsers: string[];
+  logChannel?: string;
 }
 
 /** 노션 URL이나 ID에서 32자리 DB ID를 뽑는다. */
@@ -85,6 +107,57 @@ export function parseChannels(raw: string): Map<string, string> {
     map.set(alias, id);
   }
   return map;
+}
+
+/**
+ * OTP_ACCOUNTS를 읽는다. 오류 메시지에는 비밀키(와 JSON 원문)를 절대 넣지 않는다.
+ * JSON.parse 오류는 입력 일부를 메시지에 담기 때문에 그대로 던지지 않는다.
+ */
+export function parseOtpAccounts(raw: string | undefined): OtpAccount[] {
+  if (!raw || !raw.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('OTP_ACCOUNTS는 {"이름": "BASE32비밀키"} 형식의 JSON이어야 합니다');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('OTP_ACCOUNTS는 {"이름": "BASE32비밀키"} 형식의 JSON 객체여야 합니다');
+  }
+  const accounts: OtpAccount[] = [];
+  const seen = new Set<string>();
+  for (const [rawName, secret] of Object.entries(parsed)) {
+    const name = rawName.trim();
+    if (!name || /\s/.test(name)) {
+      throw new Error(`OTP_ACCOUNTS 계정 이름 "${rawName}"은 비어 있거나 공백을 담을 수 없습니다 (/otp <이름>으로 고르기 때문)`);
+    }
+    if (seen.has(name.toLowerCase())) throw new Error(`OTP_ACCOUNTS 계정 이름 "${name}"이 중복됩니다`);
+    if (typeof secret !== 'string') throw new Error(`OTP_ACCOUNTS "${name}"의 비밀키는 문자열이어야 합니다`);
+    let key: Buffer;
+    try {
+      key = base32Decode(secret);
+    } catch {
+      throw new Error(`OTP_ACCOUNTS "${name}"의 비밀키가 base32 형식이 아닙니다 (A~Z, 2~7)`);
+    }
+    // RFC 4226은 128비트 이상을 권하고, Google 키는 160비트(base32 32자)다. 잘못 붙여 넣은 값을 거른다.
+    if (key.length < 10) throw new Error(`OTP_ACCOUNTS "${name}"의 비밀키가 너무 짧습니다 (base32 16자 이상)`);
+    seen.add(name.toLowerCase());
+    accounts.push({ name, key });
+  }
+  return accounts;
+}
+
+const USER_ID = /^[UW][A-Z0-9]{2,}$/;
+
+export function parseUserIds(raw: string, envName: string): string[] {
+  const ids = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const id of ids) {
+    if (!USER_ID.test(id)) throw new Error(`${envName} 형식 오류: "${id}"는 Slack 사용자 ID(U로 시작)가 아닙니다`);
+  }
+  return ids;
 }
 
 export function parseApiKeys(raw: string): string[] {
@@ -130,5 +203,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             notifyHour: e.CALENDAR_NOTIFY_HOUR,
           }
         : undefined,
+    otp: otpConfig(e.OTP_ACCOUNTS, e.OTP_ALLOWED_USERS, e.OTP_LOG_CHANNEL),
+  };
+}
+
+function otpConfig(accounts: string | undefined, allowed: string, logChannel: string | undefined): OtpConfig | undefined {
+  const list = parseOtpAccounts(accounts);
+  if (list.length === 0) return undefined;
+  return {
+    accounts: list,
+    allowedUsers: parseUserIds(allowed, 'OTP_ALLOWED_USERS'),
+    logChannel: logChannel?.trim() || undefined,
   };
 }
