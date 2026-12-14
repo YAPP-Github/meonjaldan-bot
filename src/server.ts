@@ -5,6 +5,7 @@ import { registerFeatures } from './features';
 import { readRevision } from './version';
 import { type Poster, slackChannelLookup, slackPoster } from './relay/poster';
 import { relayRouter } from './relay/router';
+import { otpResolveRouter } from './otp/resolver';
 
 const LOG_LEVELS: Record<Config['logLevel'], LogLevel> = {
   debug: LogLevel.DEBUG,
@@ -23,6 +24,7 @@ export interface BuiltServer {
  * Express 앱 하나에 두 가지를 붙인다.
  *  - /slack/events : Slack이 보내는 이벤트·명령 (Bolt가 서명을 검증)
  *  - /api/v1/*     : 예약 작업 등 외부에서 내용을 보내면 Slack에 올려 주는 중계 API (API 키 검증)
+ *  - /api/v1/otp/resolve : verification 봇이 /otp 해석 결과를 돌려주는 곳 (OTP_RESOLVER_API_KEY, 켰을 때만)
  */
 export function buildServer(
   config: Config,
@@ -46,12 +48,25 @@ export function buildServer(
   });
 
   const version = readRevision();
-  registerFeatures(app, config, version);
+  const features = registerFeatures(app, config, version);
 
   // version: 지금 돌고 있는 커밋. 배포 스크립트가 새 버전이 떴는지 이 값으로 확인한다.
   http.get('/healthz', (_req, res) => {
     res.json(version ? { ok: true, version } : { ok: true });
   });
+
+  // 중계 API 라우터는 /api/v1 아래 모든 요청에 중계 키를 요구하므로, 다른 키를 쓰는 OTP 라우터를 먼저 붙인다.
+  if (config.otp?.resolver) {
+    http.use(
+      '/api/v1/otp',
+      otpResolveRouter({
+        apiKeys: config.otp.resolver.apiKeys,
+        rateLimitPerMin: config.rateLimitPerMin,
+        resolve: (input) => features.otp.resolve(input),
+        log: (m) => app.logger.error(m),
+      }),
+    );
+  }
 
   http.use(
     '/api/v1',
